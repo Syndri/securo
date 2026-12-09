@@ -2914,6 +2914,8 @@
     "amount": "Částka",
     "investments": "Investice",
     "moneyMap": "Mapa peněz",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30D",
     "customRange": "Vlastní rozsah",
     "pickCustomRange": "Vybrat datum začátku a konce",

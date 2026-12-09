@@ -2764,6 +2764,8 @@
     "amount": "金额",
     "investments": "投资",
     "moneyMap": "资金流向图",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30 天",
     "customRange": "自定义范围",
     "pickCustomRange": "选择开始和结束日期",

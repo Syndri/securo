@@ -2764,6 +2764,8 @@
     "amount": "金額",
     "investments": "投資",
     "moneyMap": "マネーマップ",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30日",
     "customRange": "期間を指定",
     "pickCustomRange": "開始日と終了日を選択",

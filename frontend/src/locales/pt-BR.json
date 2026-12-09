@@ -2773,6 +2773,8 @@
     "amount": "Valor",
     "investments": "Investimentos",
     "moneyMap": "Mapa do Dinheiro",
+    "moneyMapClickHint": "Clique em uma categoria para ver as transações abaixo.",
+    "moneyMapShowTransactions": "Mostrar transações de {{category}}",
     "range30d": "30D",
     "customRange": "Período personalizado",
     "pickCustomRange": "Escolha uma data inicial e final",

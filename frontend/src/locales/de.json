@@ -2765,6 +2765,8 @@
     "amount": "Betrag",
     "investments": "Investitionen",
     "moneyMap": "Geld-Karte",
+    "moneyMapClickHint": "Klicken Sie auf eine Kategorie, um ihre Transaktionen unten anzuzeigen.",
+    "moneyMapShowTransactions": "Transaktionen für {{category}} anzeigen",
     "range30d": "30T",
     "customRange": "Benutzerdefinierter Zeitraum",
     "pickCustomRange": "Start- und Enddatum wählen",

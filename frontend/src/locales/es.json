@@ -2773,6 +2773,8 @@
     "amount": "Importe",
     "investments": "Inversiones",
     "moneyMap": "Mapa del Dinero",
+    "moneyMapClickHint": "Haz clic en una categoría para ver sus transacciones abajo.",
+    "moneyMapShowTransactions": "Mostrar transacciones de {{category}}",
     "range30d": "30D",
     "customRange": "Rango personalizado",
     "pickCustomRange": "Elige una fecha de inicio y fin",

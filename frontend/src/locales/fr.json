@@ -2773,6 +2773,8 @@
     "amount": "Montant",
     "investments": "Investissements",
     "moneyMap": "Carte de l'argent",
+    "moneyMapClickHint": "Cliquez sur une catégorie pour afficher ses transactions ci-dessous.",
+    "moneyMapShowTransactions": "Afficher les transactions de {{category}}",
     "range30d": "30J",
     "customRange": "Plage personnalisée",
     "pickCustomRange": "Choisir une date de début et de fin",

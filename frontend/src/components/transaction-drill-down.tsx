@@ -51,6 +51,10 @@ export type DrillDownFilter = {
   ownShareCredits?: boolean
   // Total the panel as credits minus debits, for rows that show a net amount.
   netTotal?: boolean
+  // Investment contributions and withdrawals (the Money Map's investment
+  // lane): rows in transfer-like categories, which the income and expense
+  // views leave out, minus the paired legs of plain account transfers.
+  investments?: boolean
 }
 
 type DisplayItem = {
@@ -91,6 +95,7 @@ export function TransactionDrillDown({
   useViewerShare = false,
   quickCategorize,
   accounts,
+  inline = false,
 }: {
   filter: DrillDownFilter | null
   onClose: () => void
@@ -100,6 +105,12 @@ export function TransactionDrillDown({
   quickCategorize?: DrillDownQuickCategorize
   /** Names each row's account, unless the panel lists a single account. */
   accounts?: Account[]
+  /**
+   * Render as a card in the page flow (under the chart it drills into)
+   * instead of a slide-over panel. It stays open while the page is used, so
+   * there is no backdrop and neither Escape nor a click elsewhere closes it.
+   */
+  inline?: boolean
 }) {
   const { t } = useTranslation()
   // Rows being saved, so a second pick can't race the first.
@@ -144,7 +155,8 @@ export function TransactionDrillDown({
         to: filter?.to,
         status: filter?.realizedOnly ? 'posted' : undefined,
         limit: 200,
-        user_pnl_only: true,
+        user_pnl_only: !filter?.investments,
+        exclude_transfers: filter?.investments || undefined,
       }
       const first = await transactionsApi.list({ ...params, page: 1 })
       const items = [...first.items]
@@ -380,20 +392,20 @@ export function TransactionDrillDown({
   // Close on Escape, unless the key belongs to a dialog opened from the
   // panel (Radix marks the Escape it handled as defaultPrevented).
   useEffect(() => {
-    if (!filter) return
+    if (!filter || inline) return
     const handleKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || hasOpenDialog()) return
       onClose()
     }
     document.addEventListener('keydown', handleKey)
     return () => document.removeEventListener('keydown', handleKey)
-  }, [filter, onClose])
+  }, [filter, onClose, inline])
 
   // Close on click outside. The transaction dialog opened from a row, and its
   // popovers and selects, are portaled to the body; clicks there keep the
   // panel open so the next row can be edited once the dialog closes.
   useEffect(() => {
-    if (!filter) return
+    if (!filter || inline) return
     const handleClick = (e: MouseEvent) => {
       if (!panelRef.current || panelRef.current.contains(e.target as Node)) return
       if (isInsideOverlayLayer(e.target) || hasOpenDialog()) return
@@ -407,7 +419,7 @@ export function TransactionDrillDown({
       clearTimeout(timer)
       document.removeEventListener('mousedown', handleClick)
     }
-  }, [filter, onClose])
+  }, [filter, onClose, inline])
 
   // Sum in user's primary currency. For foreign-currency rows we need
   // amount_primary; if it's missing we can't convert, so skip the row
@@ -423,26 +435,30 @@ export function TransactionDrillDown({
   // even though the total it sits under already counted the projection.
   const hasUnsettledTotal = pendingTotal > 0 || projectedTotal > 0
 
+  if (inline && !filter) return null
+
   return (
     <>
       {/* Backdrop */}
-      <div
+      {!inline && <div
         className={`fixed inset-0 bg-black/20 z-40 transition-opacity duration-200 ${
           filter ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
-      />
+      />}
 
       {/* Panel */}
       <div
         ref={panelRef}
-        role="complementary"
+        role={inline ? 'region' : 'complementary'}
         aria-label={filter?.title}
         tabIndex={-1}
         inert={!filter}
         aria-hidden={!filter}
-        className={`fixed top-0 end-0 h-full w-full max-w-md bg-card shadow-2xl z-50 transform transition-transform duration-200 ease-out flex flex-col ${
-          filter ? 'translate-x-0' : 'translate-x-full rtl:-translate-x-full'
-        }`}
+        className={inline
+          ? 'bg-card rounded-xl border border-border shadow-sm mb-5 flex flex-col outline-none'
+          : `fixed top-0 end-0 h-full w-full max-w-md bg-card shadow-2xl z-50 transform transition-transform duration-200 ease-out flex flex-col ${
+            filter ? 'translate-x-0' : 'translate-x-full rtl:-translate-x-full'
+          }`}
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-border shrink-0">
@@ -466,7 +482,7 @@ export function TransactionDrillDown({
         )}
 
         {/* Transaction list */}
-        <div className="flex-1 overflow-auto">
+        <div className={inline ? 'max-h-[560px] overflow-auto' : 'flex-1 overflow-auto'}>
           {loadError ? (
             <div role="alert" className="p-5 text-center space-y-3">
               <p className="text-sm text-destructive">{t('dashboard.drillDownError')}</p>

@@ -8,7 +8,7 @@ import {
   wrapLabelLines,
   type ColumnLabelPlacement,
 } from '@/lib/sankey-labels'
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   sankey as d3Sankey,
@@ -49,6 +49,21 @@ interface SankeyNodeDatum {
   name: string
   color: string
   side: 'income' | 'center' | 'expense' | 'investment'
+  /** What clicking the node lists; absent for the hub, surplus, deficit and withdrawals. */
+  select?: MoneyMapSelection
+}
+
+/**
+ * A category node the user clicked, for listing the transactions behind it.
+ * "Other" stands for every category it folded together.
+ */
+export interface MoneyMapSelection {
+  /** The node's id, stable while the composition is unchanged. */
+  id: string
+  label: string
+  group: 'income' | 'expenses' | 'investments'
+  categoryIds: string[]
+  uncategorized: boolean
 }
 
 interface SankeyLinkDatum {
@@ -75,26 +90,44 @@ function formatMoney(value: number, currency: string, locale: string, compact: b
   }).format(value))
 }
 
+type CollapsedItem = ReportCompositionItem & { members: string[] }
+
 /** Sort largest-first, then fold everything past the cap into a single "Other". */
-function collapse(items: ReportCompositionItem[], otherLabel: string): ReportCompositionItem[] {
+function collapse(items: ReportCompositionItem[], otherLabel: string): CollapsedItem[] {
   const sorted = [...items].sort((a, b) => b.value - a.value)
-  if (sorted.length <= MAX_NODES_PER_SIDE) return sorted
+  if (sorted.length <= MAX_NODES_PER_SIDE) return sorted.map((c) => ({ ...c, members: [c.key] }))
   const top = sorted.slice(0, MAX_NODES_PER_SIDE - 1)
   const rest = sorted.slice(MAX_NODES_PER_SIDE - 1)
   const otherValue = rest.reduce((s, c) => s + c.value, 0)
   return [
-    ...top,
-    { key: 'other', label: otherLabel, value: otherValue, color: NEUTRAL_COLOR, group: rest[0].group },
+    ...top.map((c) => ({ ...c, members: [c.key] })),
+    {
+      key: 'other', label: otherLabel, value: otherValue, color: NEUTRAL_COLOR, group: rest[0].group,
+      members: rest.map((c) => c.key),
+    },
   ]
+}
+
+function selectionFor(id: string, label: string, group: MoneyMapSelection['group'], c: CollapsedItem): MoneyMapSelection {
+  return {
+    id,
+    label,
+    group,
+    categoryIds: c.members.filter((key) => key !== 'uncategorized'),
+    uncategorized: c.members.length === 1 && c.members[0] === 'uncategorized',
+  }
 }
 
 interface CashflowSankeyProps {
   composition: ReportCompositionItem[]
   currency: string
   locale: string
+  /** Makes the category nodes clickable; clicking the selected node again clears it. */
+  onSelect?: (selection: MoneyMapSelection | null) => void
+  selectedId?: string | null
 }
 
-export function CashflowSankey({ composition, currency, locale }: CashflowSankeyProps) {
+export function CashflowSankey({ composition, currency, locale, onSelect, selectedId = null }: CashflowSankeyProps) {
   const { t } = useTranslation()
   const { privacyMode, MASK } = usePrivacyMode()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -159,11 +192,11 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
       return nodes.length - 1
     }
 
-    const labelFor = (c: ReportCompositionItem) =>
+    const labelFor = (c: CollapsedItem) =>
       c.key === 'uncategorized' ? t('reports.uncategorized')
         : c.key === 'other' ? t('reports.other')
           : c.label
-    const isNeutral = (c: ReportCompositionItem) => c.key === 'uncategorized' || c.key === 'other'
+    const isNeutral = (c: CollapsedItem) => c.key === 'uncategorized' || c.key === 'other'
 
     income.forEach((c, i) =>
       pushNode({
@@ -171,6 +204,7 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
         name: labelFor(c),
         color: isNeutral(c) ? NEUTRAL_COLOR : INCOME_COLOR,
         side: 'income',
+        select: selectionFor(`in-${c.key}-${i}`, labelFor(c), 'income', c),
       }),
     )
 
@@ -203,6 +237,7 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
         name: labelFor(c),
         color: isNeutral(c) ? NEUTRAL_COLOR : EXPENSE_COLOR,
         side: 'expense',
+        select: selectionFor(`ex-${c.key}-${i}`, labelFor(c), 'expenses', c),
       }),
     )
 
@@ -212,6 +247,7 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
         name: c.key === 'other' ? t('reports.other') : c.label,
         color: c.key === 'other' ? NEUTRAL_COLOR : INVEST_COLOR,
         side: 'investment',
+        select: selectionFor(`inv-${c.key}-${i}`, c.key === 'other' ? t('reports.other') : c.label, 'investments', c),
       }),
     )
 
@@ -509,13 +545,32 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
               const label = labels.get(i)
               const labelLines = label?.lines ?? [node.name]
               const labelY = label?.y ?? (y0 + y1) / 2
+              const selection = onSelect ? node.select : undefined
+              const selected = !!selection && selection.id === selectedId
+              const toggle = () => { if (selection) onSelect?.(selected ? null : selection) }
               return (
                 <g
                   key={i}
-                  style={{ transition: 'opacity 0.2s ease', opacity: dimmed ? 0.35 : 1 }}
+                  style={{ transition: 'opacity 0.2s ease', opacity: dimmed ? 0.35 : 1, cursor: selection ? 'pointer' : undefined }}
                   onMouseEnter={() => setHover({ kind: 'node', index: i })}
+                  {...(selection ? {
+                    role: 'button',
+                    tabIndex: 0,
+                    'aria-pressed': selected,
+                    'aria-label': t('reports.moneyMapShowTransactions', { category: node.name }),
+                    onClick: toggle,
+                    onKeyDown: (e: KeyboardEvent) => {
+                      if (e.key !== 'Enter' && e.key !== ' ') return
+                      e.preventDefault()
+                      toggle()
+                    },
+                  } : {})}
                 >
-                  <rect x={x0} y={y0} width={Math.max(1, x1 - x0)} height={nodeHeight} fill={node.color} rx={3}>
+                  <rect
+                    x={x0} y={y0} width={Math.max(1, x1 - x0)} height={nodeHeight} fill={node.color} rx={3}
+                    stroke={selected ? 'var(--foreground)' : undefined}
+                    strokeWidth={selected ? 2 : undefined}
+                  >
                     <title>{node.name}: {fmtAmount(node.value ?? 0)}</title>
                   </rect>
                   <text
@@ -524,7 +579,7 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
                     textAnchor={onLeft ? 'start' : 'end'}
                     dominantBaseline="middle"
                     className="fill-foreground"
-                    style={{ fontSize: 11, fontWeight: 500 }}
+                    style={{ fontSize: 11, fontWeight: selected ? 700 : 500 }}
                   >
                     {labelLines.map((line, li) => (
                       <tspan key={li} x={labelX} dy={li === 0 ? 0 : LABEL_LINE_HEIGHT}>

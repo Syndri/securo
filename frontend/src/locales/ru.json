@@ -2803,6 +2803,8 @@
     "amount": "Сумма",
     "investments": "Инвестиции",
     "moneyMap": "Money Map",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30D",
     "customRange": "Произвольный диапазон",
     "pickCustomRange": "Выберите дату начала и конца",

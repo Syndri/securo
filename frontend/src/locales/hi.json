@@ -2764,6 +2764,8 @@
     "amount": "राशि",
     "investments": "निवेश",
     "moneyMap": "मनी मैप",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30D",
     "customRange": "कस्टम सीमा",
     "pickCustomRange": "प्रारंभ और समाप्ति तिथि चुनें",

@@ -2820,6 +2820,8 @@
     "amount": "Ποσό",
     "investments": "Επενδύσεις",
     "moneyMap": "Χάρτης χρημάτων",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30Η",
     "customRange": "Προσαρμοσμένο εύρος",
     "pickCustomRange": "Επιλέξτε ημερομηνία έναρξης και λήξης",

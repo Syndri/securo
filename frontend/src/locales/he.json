@@ -2787,6 +2787,8 @@
     "amount": "סכום",
     "investments": "השקעות",
     "moneyMap": "מפת הכסף",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30 י'",
     "customRange": "טווח מותאם",
     "pickCustomRange": "בחירת תאריך התחלה וסיום",

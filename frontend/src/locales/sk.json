@@ -2898,6 +2898,8 @@
     "amount": "Suma",
     "investments": "Investície",
     "moneyMap": "Mapa peňazí",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30D",
     "customRange": "Vlastný rozsah",
     "pickCustomRange": "Vyberte dátum začiatku a konca",

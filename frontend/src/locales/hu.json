@@ -2764,6 +2764,8 @@
     "amount": "Összeg",
     "investments": "Befektetések",
     "moneyMap": "Pénztérkép",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30 nap",
     "customRange": "Egyéni időszak",
     "pickCustomRange": "Válassz kezdő és záró dátumot",

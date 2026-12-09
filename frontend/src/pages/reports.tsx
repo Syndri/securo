@@ -37,7 +37,9 @@ import { Popover, PopoverTrigger, PopoverContent } from '@/components/ui/popover
 import { DateRangePicker } from '@/components/ui/date-range-picker'
 import { Hint } from '@/components/ui/tooltip'
 import { PageHeader } from '@/components/page-header'
-import { CashflowSankey } from '@/components/reports/CashflowSankey'
+import { CashflowSankey, type MoneyMapSelection } from '@/components/reports/CashflowSankey'
+import { MoneyMapTransactions } from '@/components/reports/MoneyMapTransactions'
+import { moneyMapDrillDownFilter } from '@/lib/money-map-drill-down'
 import { IncomeExpenseStatement, StatementControls } from '@/components/reports/IncomeExpenseStatement'
 import { loadStatementSettings, saveStatementSettings, type StatementSettings } from '@/lib/category-statement'
 import { currentMonth } from '@/lib/month-utils'
@@ -468,6 +470,18 @@ export default function ReportsPage() {
   // A plugin's report only takes dates: the window the page shows, presets included.
   const pickedPluginWindow = isPluginReport
     ? explicitWindow(periodPreset, todayInTimezone(timeZone), periodOffset, { from: customFrom, to: customTo })
+    : null
+  // The Money Map category whose transactions are listed under the chart. It
+  // belongs to the window and accounts it was picked in, so changing either
+  // clears it, while a save that refreshes the same report keeps it open.
+  const moneyMapScope = JSON.stringify([rangeKey, months, period ?? null, days ?? null, apiStart ?? null, apiEnd ?? null, activeAccountIds])
+  const [moneyMapPick, setMoneyMapPick] = useState<{ scope: string; selection: MoneyMapSelection } | null>(null)
+  const moneyMapSelection = isMoneyMap && moneyMapPick?.scope === moneyMapScope ? moneyMapPick.selection : null
+  const moneyMapWindow = moneyMapSelection
+    ? explicitWindow(periodPreset, todayInTimezone(timeZone), periodOffset, { from: customFrom, to: customTo })
+    : null
+  const moneyMapFilter = moneyMapSelection && moneyMapWindow
+    ? moneyMapDrillDownFilter(moneyMapSelection, moneyMapWindow, { includeForecasts: !isCustomRange, accountIds: acctIds })
     : null
   // A plugin's report reads at most two years (ADR 0028). A 2Y preset or a
   // wider custom range is trimmed rather than left to fail on every tab.
@@ -1277,9 +1291,12 @@ export default function ReportsPage() {
       {isMoneyMap && (
         <div className="bg-card rounded-xl border border-border shadow-sm mb-5">
           <div className="px-5 pt-5 pb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            <p className="text-sm font-semibold text-foreground">
-              {t('reports.moneyMap')}
-            </p>
+            <div className="min-w-0">
+              <p className="text-sm font-semibold text-foreground">
+                {t('reports.moneyMap')}
+              </p>
+              <p className="text-[11px] text-muted-foreground">{t('reports.moneyMapClickHint')}</p>
+            </div>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 min-w-0">
               <div className="flex items-center gap-1.5">
                 <div className="w-2 h-2 rounded-full" style={{ backgroundColor: 'var(--chart-income)' }} />
@@ -1303,10 +1320,20 @@ export default function ReportsPage() {
             {isLoading ? (
               <div className="px-2"><Skeleton className="h-[360px] w-full" /></div>
             ) : (
-              <CashflowSankey composition={composition} currency={userCurrency} locale={locale} />
+              <CashflowSankey
+                composition={composition}
+                currency={userCurrency}
+                locale={locale}
+                selectedId={moneyMapSelection?.id ?? null}
+                onSelect={(selection) => setMoneyMapPick(selection ? { scope: moneyMapScope, selection } : null)}
+              />
             )}
           </div>
         </div>
+      )}
+
+      {isMoneyMap && (
+        <MoneyMapTransactions filter={moneyMapFilter} onClose={() => setMoneyMapPick(null)} />
       )}
 
       {!isMoneyMap && (

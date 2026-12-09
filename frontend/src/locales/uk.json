@@ -2803,6 +2803,8 @@
     "amount": "Сума",
     "investments": "Інвестиції",
     "moneyMap": "Money Map",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30Д",
     "customRange": "Довільний діапазон",
     "pickCustomRange": "Виберіть дату початку та кінця",

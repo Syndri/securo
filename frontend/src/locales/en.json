@@ -2764,6 +2764,8 @@
     "amount": "Amount",
     "investments": "Investments",
     "moneyMap": "Money Map",
+    "moneyMapClickHint": "Click a category to list its transactions below.",
+    "moneyMapShowTransactions": "Show transactions for {{category}}",
     "range30d": "30D",
     "customRange": "Custom range",
     "pickCustomRange": "Pick a start and end date",
