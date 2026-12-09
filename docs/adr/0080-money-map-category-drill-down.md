@@ -17,7 +17,7 @@ The Money Map (Reports → Money Map, `frontend/src/components/reports/CashflowS
 ## Consequences
 
 - No backend change: the list uses the transactions list endpoint the dashboard drill-downs already use.
-- The drill-down lists projections for the first month of its window only, as on the dashboard, so a multi-month preset lists the projections of its first month while the map counts those of its last.
+- The list is titled with its period (the month, or its first and last days). It reads the projections of every month in its window (`projectionsEveryMonth` on the drill-down filter, one request per month); the dashboard's drill-downs keep reading their first month only.
 - Pending rows are listed though the map counts posted rows only.
 
 ## Enforced by

@@ -1,4 +1,5 @@
 import type { DrillDownFilter } from '@/components/transaction-drill-down'
+import { monthLabel } from '@/lib/month-utils'
 import type { MoneyMapSelection } from '@/components/reports/CashflowSankey'
 
 /** Last day of the month an ISO date falls in. */
@@ -17,12 +18,12 @@ function monthEnd(iso: string): string {
 export function moneyMapDrillDownFilter(
   selection: MoneyMapSelection,
   window: { from: string; to: string },
-  options: { includeForecasts: boolean; accountIds?: string[] },
+  options: { includeForecasts: boolean; accountIds?: string[]; periodLabel?: string },
 ): DrillDownFilter {
   const investments = selection.group === 'investments'
   const realizedOnly = investments || !options.includeForecasts
   return {
-    title: selection.label,
+    title: options.periodLabel ? `${selection.label} · ${options.periodLabel}` : selection.label,
     ...(selection.uncategorized
       ? { uncategorized: true, sharedAsUncategorized: !options.accountIds }
       : { category_ids: selection.categoryIds }),
@@ -31,9 +32,29 @@ export function moneyMapDrillDownFilter(
     from: window.from,
     to: realizedOnly ? window.to : monthEnd(window.to),
     realizedOnly,
+    projectionsEveryMonth: !realizedOnly || undefined,
     investments: investments || undefined,
     // Unscoped, the map counts only the user's own part of a split expense.
     ownShare: !options.accountIds?.length,
     ownShareCredits: !options.accountIds?.length,
   }
+}
+
+/**
+ * The period a Money Map list covers, for its title: the month when it is
+ * one ("December 2026"), otherwise its first and last days.
+ */
+export function moneyMapPeriodLabel(
+  window: { from: string; to: string },
+  includeForecasts: boolean,
+  locale: string,
+): string {
+  const to = includeForecasts ? monthEnd(window.to) : window.to
+  if (window.from.slice(0, 7) === to.slice(0, 7)) {
+    const label = monthLabel(window.from.slice(0, 7), locale)
+    return label.charAt(0).toUpperCase() + label.slice(1)
+  }
+  const day = (iso: string) => new Date(`${iso}T00:00:00`)
+  const format = new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric', year: 'numeric' })
+  return format.formatRange(day(window.from), day(to))
 }

@@ -39,7 +39,7 @@ import { Hint } from '@/components/ui/tooltip'
 import { PageHeader } from '@/components/page-header'
 import { CashflowSankey, type MoneyMapSelection } from '@/components/reports/CashflowSankey'
 import { MoneyMapTransactions } from '@/components/reports/MoneyMapTransactions'
-import { moneyMapDrillDownFilter } from '@/lib/money-map-drill-down'
+import { moneyMapDrillDownFilter, moneyMapPeriodLabel } from '@/lib/money-map-drill-down'
 import { IncomeExpenseStatement, StatementControls } from '@/components/reports/IncomeExpenseStatement'
 import { loadStatementSettings, saveStatementSettings, type StatementSettings } from '@/lib/category-statement'
 import { currentMonth } from '@/lib/month-utils'
@@ -481,7 +481,11 @@ export default function ReportsPage() {
     ? explicitWindow(periodPreset, todayInTimezone(timeZone), periodOffset, { from: customFrom, to: customTo })
     : null
   const moneyMapFilter = moneyMapSelection && moneyMapWindow
-    ? moneyMapDrillDownFilter(moneyMapSelection, moneyMapWindow, { includeForecasts: !isCustomRange, accountIds: acctIds })
+    ? moneyMapDrillDownFilter(moneyMapSelection, moneyMapWindow, {
+      includeForecasts: !isCustomRange,
+      accountIds: acctIds,
+      periodLabel: moneyMapPeriodLabel(moneyMapWindow, !isCustomRange, dateLocale),
+    })
     : null
   // A plugin's report reads at most two years (ADR 0028). A 2Y preset or a
   // wider custom range is trimmed rather than left to fail on every tab.

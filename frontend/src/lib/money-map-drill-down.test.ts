@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { moneyMapDrillDownFilter } from '@/lib/money-map-drill-down'
+import { moneyMapDrillDownFilter, moneyMapPeriodLabel } from '@/lib/money-map-drill-down'
 import type { MoneyMapSelection } from '@/components/reports/CashflowSankey'
 
 const groceries: MoneyMapSelection = {
@@ -41,5 +41,26 @@ describe('moneyMapDrillDownFilter', () => {
   it('ends a February window on its last day', () => {
     expect(moneyMapDrillDownFilter(groceries, { from: '2028-02-01', to: '2028-02-10' }, { includeForecasts: true }).to)
       .toBe('2028-02-29')
+  })
+})
+
+describe('moneyMapPeriodLabel', () => {
+  it('names a single month', () => {
+    expect(moneyMapPeriodLabel(window, true, 'en-US')).toBe('December 2026')
+  })
+
+  it('names the first and last days of a longer window', () => {
+    // Intl puts thin spaces around the dash.
+    const plain = (text: string) => text.replace(/\s/g, ' ')
+    expect(plain(moneyMapPeriodLabel({ from: '2026-01-01', to: '2026-12-09' }, true, 'en-US'))).toBe('Jan 1 – Dec 31, 2026')
+    expect(plain(moneyMapPeriodLabel({ from: '2026-01-01', to: '2026-12-09' }, false, 'en-US'))).toBe('Jan 1 – Dec 9, 2026')
+  })
+})
+
+describe('moneyMapDrillDownFilter title and projections', () => {
+  it('titles the list with its period and lists every month of projections', () => {
+    expect(moneyMapDrillDownFilter(groceries, window, { includeForecasts: true, periodLabel: 'December 2026' }))
+      .toMatchObject({ title: 'Groceries · December 2026', projectionsEveryMonth: true })
+    expect(moneyMapDrillDownFilter(groceries, window, { includeForecasts: false }).projectionsEveryMonth).toBeUndefined()
   })
 })

@@ -76,7 +76,7 @@ describe('Money Map drill-down', () => {
     await user.click(await screen.findByRole('button', { name: 'Show transactions for Groceries' }))
 
     const filter = JSON.parse(screen.getByTestId('money-map-filter').textContent!)
-    expect(filter).toMatchObject({ title: 'Groceries', category_ids: ['groceries'], type: 'debit', from: expect.any(String) })
+    expect(filter).toMatchObject({ title: expect.stringMatching(/^Groceries · Sep 1, 2025/), category_ids: ['groceries'], type: 'debit', from: expect.any(String) })
     expect(filter.to >= filter.from).toBe(true)
     expect(screen.getByRole('button', { name: 'Show transactions for Groceries' })).toHaveAttribute('aria-pressed', 'true')
 

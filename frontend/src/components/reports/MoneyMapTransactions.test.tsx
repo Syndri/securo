@@ -98,4 +98,28 @@ describe('MoneyMapTransactions', () => {
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(transactions.get).not.toHaveBeenCalled()
   })
+
+  it('lists the projections of every month in a longer window', async () => {
+    vi.mocked(dashboard.projectedTransactions).mockImplementation(async ({ month }: { month?: string } = {}) => (
+      month === '2026-12-01'
+        ? [{
+          recurring_id: 'weekly-groceries', account_id: 'a', description: 'Weekly groceries', amount: 80,
+          amount_primary: 80, currency: 'USD', type: 'debit', date: '2026-12-20', category_id: 'groceries',
+          category_name: 'Groceries', category_icon: null, has_category_lines: false,
+        }]
+        : []
+    ) as never)
+    renderWithProviders(
+      <WorkspaceContext.Provider value={{ canWrite: true } as never}>
+        <MoneyMapTransactions
+          filter={{ ...filter, from: '2026-10-01', to: '2026-12-31', projectionsEveryMonth: true }}
+          onClose={vi.fn()}
+        />
+      </WorkspaceContext.Provider>,
+    )
+    expect(await screen.findByText('Weekly groceries')).toBeInTheDocument()
+    expect(vi.mocked(dashboard.projectedTransactions).mock.calls.map(([args]) => args?.month)).toEqual([
+      '2026-10-01', '2026-11-01', '2026-12-01',
+    ])
+  })
 })

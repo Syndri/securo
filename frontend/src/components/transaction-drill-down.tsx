@@ -55,6 +55,9 @@ export type DrillDownFilter = {
   // lane): rows in transfer-like categories, which the income and expense
   // views leave out, minus the paired legs of plain account transfers.
   investments?: boolean
+  // List the projections of every month from `from` to `to`, not only the
+  // first month's, for a list that totals a window of several months.
+  projectionsEveryMonth?: boolean
 }
 
 type DisplayItem = {
@@ -173,10 +176,31 @@ export function TransactionDrillDown({
 
   // Derive month param from filter.from for projected transactions
   const monthParam = filter?.from ? filter.from.slice(0, 7) + '-01' : undefined
+  const projectionMonths = useMemo(() => {
+    if (!monthParam) return []
+    const months = [monthParam]
+    if (!filter?.projectionsEveryMonth || !filter.to) return months
+    const last = filter.to.slice(0, 7)
+    let [y, m] = monthParam.split('-').map(Number)
+    // Two years at most, the longest window the reports offer.
+    while (months.length < 25) {
+      m += 1
+      if (m > 12) { m = 1; y += 1 }
+      const ym = `${y}-${String(m).padStart(2, '0')}`
+      if (ym > last) break
+      months.push(`${ym}-01`)
+    }
+    return months
+  }, [monthParam, filter?.projectionsEveryMonth, filter?.to])
 
   const { data: projectedTxs, isLoading: projectionsLoading, isError: projectionsError, refetch: refetchProjections } = useQuery({
-    queryKey: ['dashboard', 'projected-transactions', monthParam],
-    queryFn: () => dashboard.projectedTransactions({ month: monthParam }),
+    // One month keeps the key the dashboard caches under.
+    queryKey: projectionMonths.length > 1
+      ? ['dashboard', 'projected-transactions', 'months', projectionMonths]
+      : ['dashboard', 'projected-transactions', monthParam],
+    queryFn: async () => projectionMonths.length > 1
+      ? (await Promise.all(projectionMonths.map((month) => dashboard.projectedTransactions({ month })))).flat()
+      : dashboard.projectedTransactions({ month: monthParam }),
     enabled: !!filter && !!monthParam && !noAccounts && !filter.realizedOnly,
   })
 
