@@ -75,3 +75,51 @@ describe('CashflowSankey accessible table (#252)', () => {
     expect(table.parentElement).toHaveClass('sr-only')
   })
 })
+
+describe('CashflowSankey labels of small categories', () => {
+  it('keeps every label beside its own node, not on the Surplus bar', () => {
+    // A measured width, so the chart lays out in jsdom.
+    const original = HTMLElement.prototype.getBoundingClientRect
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return DOMRect.fromRect({ width: 1400, height: 400 })
+    }
+    try {
+      // The month from the report: a big surplus under many expenses, the
+      // last two only a few pixels tall at the chart's scale.
+      const { container } = renderWithProviders(
+        <CashflowSankey
+          composition={[
+            item('income', 'salary', 'Salary & Income', 4400),
+            item('income', 'medical-in', 'Medical', 93.1),
+            item('expenses', 'housing', 'Housing', 800),
+            item('expenses', 'medical', 'Medical', 553.1),
+            item('expenses', 'subs', 'Subscriptions', 249.9),
+            item('expenses', 'mobile', 'Mobile', 83),
+            item('expenses', 'work', 'Work', 68),
+            item('expenses', 'internet', 'Internet', 60.7),
+            item('expenses', 'food', 'Food & Dining', 58.1),
+            item('expenses', 'groceries', 'Groceries', 42.6),
+            item('expenses', 'shopping', 'Shopping', 6.3),
+          ]}
+          currency="USD"
+          locale="en-US"
+        />,
+      )
+
+      for (const name of ['Groceries', 'Shopping', 'Food & Dining']) {
+        const title = Array.from(container.querySelectorAll('rect > title'))
+          .find((t) => t.textContent?.startsWith(`${name}:`))
+        const rect = title!.parentElement!
+        const top = Number(rect.getAttribute('y'))
+        const bottom = top + Number(rect.getAttribute('height'))
+        const text = rect.parentElement!.querySelector('text')!
+        const labelY = Number(text.getAttribute('y'))
+        // The label's first line sits within a line of its own node.
+        expect(labelY).toBeGreaterThanOrEqual(top - 13)
+        expect(labelY).toBeLessThanOrEqual(bottom + 13)
+      }
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original
+    }
+  })
+})

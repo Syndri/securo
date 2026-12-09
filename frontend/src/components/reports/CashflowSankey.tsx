@@ -1,6 +1,8 @@
 import { ltrAmount } from '@/lib/format'
 import {
+  LABEL_BLOCK_GAP,
   LABEL_LINE_HEIGHT,
+  labelsDrift,
   columnLabelSpan,
   placeColumnLabels,
   wrapLabelLines,
@@ -257,10 +259,10 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
   // when the columns need more height than the node spacing asked for.
   const chart = useMemo(() => {
     if (!hasData || width === 0) return null
-    const build = (chartHeight: number) => {
+    const build = (chartHeight: number, padding = NODE_PADDING) => {
       const generator = d3Sankey<SankeyNodeDatum, SankeyLinkDatum>()
         .nodeWidth(NODE_WIDTH)
-        .nodePadding(NODE_PADDING)
+        .nodePadding(padding)
         .nodeAlign(sankeyJustify)
         .extent([
           [8, TOP_GUTTER],
@@ -305,13 +307,33 @@ export function CashflowSankey({ composition, currency, locale }: CashflowSankey
       columns = columnsFor(layout)
     }
 
+    const place = () => columns.map((column) => ({
+      column,
+      placements: placeColumnLabels(column.items, LABEL_LINE_HEIGHT / 2 + 2, height - 4),
+    }))
+    let placed = place()
+    // Many small categories sit closer together than their label blocks are
+    // tall, so the stacking pushed their labels down past their own nodes and
+    // onto the next one: two small expenses read as part of Surplus. Spread
+    // the nodes at least one label block apart and lay the chart out again,
+    // so every label stays beside its node.
+    if (placed.some(({ column, placements }) => labelsDrift(column.items, placements))) {
+      const block = Math.max(
+        ...columns.flatMap((column) => column.items.map((item) => (item.lines.length + 1) * LABEL_LINE_HEIGHT)),
+      )
+      const padding = block + LABEL_BLOCK_GAP
+      height = Math.max(height, padding * (maxSide - 1) + baseHeight / 2)
+      layout = build(height, padding)
+      columns = columnsFor(layout)
+      placed = place()
+    }
+
     const labels = new Map<number, ColumnLabelPlacement>()
-    for (const column of columns) {
-      const placements = placeColumnLabels(column.items, LABEL_LINE_HEIGHT / 2 + 2, height - 4)
+    for (const { column, placements } of placed) {
       column.indexes.forEach((index, i) => labels.set(index, placements[i]))
     }
     return { layout, height, labels }
-  }, [rawNodes, rawLinks, width, baseHeight, hasData])
+  }, [rawNodes, rawLinks, width, baseHeight, hasData, maxSide])
 
   const layout = chart?.layout ?? null
   const height = chart?.height ?? 0

@@ -119,3 +119,14 @@ export function placeColumnLabels(
 
   return items.map((item, i) => ({ lines: item.lines, y: ys[i] }))
 }
+
+/**
+ * Whether stacking pushed any label block more than a line away from its
+ * node's centre, so it would sit beside another node instead of its own.
+ */
+export function labelsDrift(
+  items: ColumnLabelInput[],
+  placements: ColumnLabelPlacement[],
+): boolean {
+  return items.some((item, i) => Math.abs(placements[i].y - item.center) > LABEL_LINE_HEIGHT)
+}
