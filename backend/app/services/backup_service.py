@@ -428,6 +428,7 @@ NULL_WHEN_UNMAPPED = {
     "resolved_by",
     "schedule_id",
     "transaction_id",
+    "transfer_account_id",
     "from_member_id",
     "to_member_id",
     "receiver_transaction_id",

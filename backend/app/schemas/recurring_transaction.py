@@ -88,6 +88,8 @@ class RecurringTransactionCreate(BaseModel):
     start_date: _Date
     end_date: Optional[_Date] = None
     account_id: uuid.UUID
+    # Pay each occurrence into this account (a credit card payment, ADR 0079).
+    transfer_account_id: Optional[uuid.UUID] = None
     category_id: Optional[uuid.UUID] = None
     skip_first: bool = False  # Set true when first occurrence already created as a transaction
     auto_generate: bool = True  # Materialize occurrences; when false, wait for the real charge
@@ -129,6 +131,8 @@ class RecurringTransactionUpdate(BaseModel):
     start_date: Optional[_Date] = None
     end_date: Optional[_Date] = None
     account_id: Optional[uuid.UUID] = None
+    # Null turns a recurring payment back into a plain debit.
+    transfer_account_id: Optional[uuid.UUID] = None
     category_id: Optional[uuid.UUID] = None
     is_active: Optional[bool] = None
     auto_generate: Optional[bool] = None
@@ -164,6 +168,7 @@ class RecurringTransactionRead(BaseModel):
     id: uuid.UUID
     user_id: uuid.UUID
     account_id: Optional[uuid.UUID] = None
+    transfer_account_id: Optional[uuid.UUID] = None
     category_id: Optional[uuid.UUID] = None
     description: str
     amount: Decimal

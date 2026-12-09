@@ -77,6 +77,35 @@ async def _verify_account_in_workspace(
     return account
 
 
+async def _verify_transfer_account(
+    session: AsyncSession,
+    workspace_id: uuid.UUID,
+    transfer_account_id: Optional[uuid.UUID],
+    *,
+    account_id: Optional[uuid.UUID],
+    tx_type: str,
+    currency: str,
+    has_category_lines: bool,
+) -> None:
+    """The rules a recurring payment into another account keeps (ADR 0079).
+
+    It leaves its own account, so it is a debit; it lands in a different
+    account of the same workspace, in the same currency, so both legs carry
+    one amount; and it is one transfer, never split across categories.
+    """
+    if transfer_account_id is None:
+        return
+    if transfer_account_id == account_id:
+        raise ValueError("Cannot transfer to the same account")
+    if tx_type != "debit":
+        raise ValueError("A recurring transfer must be a debit on its source account")
+    if has_category_lines:
+        raise ValueError("A recurring transfer cannot be split across categories")
+    destination = await _verify_account_in_workspace(session, workspace_id, transfer_account_id)
+    if destination.currency != currency:
+        raise ValueError("A recurring transfer needs both accounts in the same currency")
+
+
 async def _verify_category_in_workspace(
     session: AsyncSession, workspace_id: uuid.UUID, category_id: Optional[uuid.UUID]
 ) -> None:
@@ -171,6 +200,13 @@ async def create_recurring_transaction(
     _validate_rules(data.frequency, data.business_day)
     if data.category_id and data.category_lines and data.category_lines.lines:
         raise ValueError("Choose either a category or a split across categories")
+    await _verify_transfer_account(
+        session, workspace_id, data.transfer_account_id,
+        account_id=data.account_id,
+        tx_type=data.type,
+        currency=currency,
+        has_category_lines=bool(data.category_lines and data.category_lines.lines),
+    )
     await _fetch_rate_and_check_bounds(
         session, user_id, data.amount, currency, data.start_date
     )
@@ -220,6 +256,7 @@ async def create_recurring_transaction(
         user_id=user_id,
         workspace_id=workspace_id,
         account_id=data.account_id,
+        transfer_account_id=data.transfer_account_id,
         category_id=data.category_id,
         description=data.description,
         amount=data.amount,
@@ -333,6 +370,15 @@ async def update_recurring_transaction(
             raise ValueError("account_id is required")
         if new_account_id != recurring.account_id:
             await _verify_account_in_workspace(session, workspace_id, new_account_id)
+    if {"transfer_account_id", "account_id", "type", "currency"} & update_data.keys() or splitting:
+        await _verify_transfer_account(
+            session, workspace_id,
+            update_data.get("transfer_account_id", recurring.transfer_account_id),
+            account_id=update_data.get("account_id", recurring.account_id),
+            tx_type=update_data.get("type") or recurring.type,
+            currency=update_data.get("currency") or recurring.currency,
+            has_category_lines=splitting or (recurring.has_category_lines and not unsplitting),
+        )
 
     schedule_changed = any(
         key in update_data and update_data[key] != getattr(recurring, key)
@@ -1171,6 +1217,8 @@ async def _generate_pending(
                     # Sync and import carry the rule's ignore over when the
                     # charge is folded in.
                     transaction.is_ignored = False
+                if recurring.transfer_account_id is not None:
+                    await _add_transfer_leg(session, user_id, recurring, transaction)
                 count += 1
 
             # Advance to next occurrence
@@ -1185,6 +1233,51 @@ async def _generate_pending(
 
     await session.commit()
     return count
+
+
+async def _add_transfer_leg(
+    session: AsyncSession,
+    user_id: uuid.UUID,
+    recurring: RecurringTransaction,
+    source_leg: Transaction,
+) -> None:
+    """Write the receiving side of a generated recurring transfer (ADR 0079).
+
+    The two rows share a ``transfer_pair_id``, like a transfer a person
+    records, so reports read them as one movement. Only a manual account gets
+    one: a bank-synced account reports the payment itself, and a generated
+    row beside it would count the payment twice. The receiving row carries
+    no bill link; the source leg's link already settles the occurrence, so
+    neither side is projected again. A destination that moved to another
+    workspace gets no row either.
+    """
+    destination = await session.get(Account, recurring.transfer_account_id)
+    if (
+        destination is None
+        or destination.workspace_id != recurring.workspace_id
+        or destination.connection_id is not None
+    ):
+        return
+    pair_id = uuid.uuid4()
+    source_leg.transfer_pair_id = pair_id
+    receiving = Transaction(
+        user_id=user_id,
+        workspace_id=recurring.workspace_id,
+        account_id=destination.id,
+        category_id=source_leg.category_id,
+        description=recurring.description,
+        amount=recurring.amount,
+        currency=recurring.currency,
+        date=source_leg.date,
+        type="credit",
+        source="transfer",
+        status="posted",
+        transfer_pair_id=pair_id,
+    )
+    apply_effective_date(receiving, destination)
+    session.add(receiving)
+    await session.flush()
+    await stamp_primary_amount(session, user_id, receiving)
 
 
 async def _link_due_charges(

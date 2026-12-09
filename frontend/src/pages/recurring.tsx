@@ -713,6 +713,12 @@ function RecurringFormFields({
   const [endDate, setEndDate] = useState(recurring?.end_date ?? initial?.end_date ?? '')
   const [categoryId, setCategoryId] = useState(recurring?.category_id ?? initial?.category_id ?? '')
   const [accountId, setAccountId] = useState(recurring?.account_id ?? initial?.account_id ?? '')
+  // A debit can be paid into another account: a fixed card payment from
+  // checking lowers both balances on each occurrence (ADR 0079).
+  const [transferAccountId, setTransferAccountId] = useState(recurring?.transfer_account_id ?? '')
+  const transferTarget = type === 'debit' && transferAccountId && transferAccountId !== accountId
+    ? transferAccountId
+    : null
   const [isActive, setIsActive] = useState(recurring?.is_active ?? initial?.is_active ?? true)
   const [autoGenerate, setAutoGenerate] = useState(recurring?.auto_generate ?? initial?.auto_generate ?? true)
   // Split across categories, as in the transaction dialog: every occurrence
@@ -773,6 +779,7 @@ function RecurringFormFields({
           end_date: endDate || null,
           category_id: lineRows ? null : categoryId || null,
           account_id: accountId || null,
+          transfer_account_id: lineRows ? null : transferTarget,
           is_active: isActive,
           auto_generate: autoGenerate,
           ...(lineRows
@@ -950,7 +957,7 @@ function RecurringFormFields({
         <div className="space-y-2">
           <div className="flex items-center justify-between min-h-5">
             <Label>{t('recurring.category')}</Label>
-            {!lineRows && (
+            {!lineRows && !transferTarget && (
               <button
                 type="button"
                 onClick={() => {
@@ -997,6 +1004,25 @@ function RecurringFormFields({
           </select>
         </div>
       </div>
+      {type === 'debit' && accountId && !lineRows && (
+        <div className="space-y-2">
+          <Label htmlFor="recurring-transfer-account">{t('recurring.transferAccount')}</Label>
+          <select
+            id="recurring-transfer-account"
+            className={selectClass}
+            value={transferTarget ?? ''}
+            onChange={(e) => setTransferAccountId(e.target.value)}
+          >
+            <option value="">{t('recurring.transferAccountNone')}</option>
+            {sortedAccounts
+              .filter((acc) => acc.id !== accountId)
+              .map((acc) => (
+                <option key={acc.id} value={acc.id}>{getAccountName(acc)}</option>
+              ))}
+          </select>
+          <p className="text-xs text-muted-foreground">{t('recurring.transferAccountHelp')}</p>
+        </div>
+      )}
       {lineRows && (
         <TransactionCategoryLinesSection
           amount={parsedAmount ?? 0}

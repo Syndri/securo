@@ -1939,9 +1939,12 @@ async def get_cash_flow_report(
             accounting_mode, viewer,
         )
     else:
+        # A recurring payment between accounts counts when it crosses the
+        # selection: a card payment is cash out when only checking is in
+        # view, and nothing when both accounts are (ADR 0079).
         projections = await _get_recurring_projections(
             session, workspace_id, today + timedelta(days=1), end + timedelta(days=1),
-            account_ids,
+            account_ids, crossing_transfers=True,
         )
 
     for proj in projections:

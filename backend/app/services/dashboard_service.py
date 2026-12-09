@@ -160,6 +160,64 @@ def _dated_occurrences(
     return [(occ_date, due) for occ_date, due in dated if range_start <= due < range_end]
 
 
+def _transfer_legs_in_view(
+    rec: RecurringTransaction,
+    in_view: Optional[set[uuid.UUID]],
+    *,
+    both_legs: bool,
+) -> list[tuple[uuid.UUID, str]]:
+    """The ``(account_id, type)`` legs of a recurring transfer to show.
+
+    ``both_legs`` keeps every leg on an account in view (balances). Without
+    it only a leg whose other account is out of view is kept (ADR 0079).
+    """
+    legs = [(rec.account_id, "debit", rec.transfer_account_id),
+            (rec.transfer_account_id, "credit", rec.account_id)]
+    shown = []
+    for account_id, tx_type, other in legs:
+        if account_id is None:
+            continue
+        here = in_view is None or account_id in in_view
+        there = in_view is None or other in in_view
+        if here and (both_legs or not there):
+            shown.append((account_id, tx_type))
+    return shown
+
+
+def _transfer_projection_legs(
+    rec: RecurringTransaction,
+    range_start: date,
+    range_end: date,
+    materialized_occurrences: set[tuple[uuid.UUID, date]],
+    in_view: Optional[set[uuid.UUID]],
+    *,
+    both_legs: bool,
+) -> list[dict]:
+    """Projected rows of a recurring transfer, dated on the day money moves.
+
+    A card payment lowers the card's balance on the day it is paid, not on a
+    bill's due date, so no card cycle applies to either leg.
+    """
+    legs = _transfer_legs_in_view(rec, in_view, both_legs=both_legs)
+    if not legs:
+        return []
+    rows = []
+    for occ_date, _ in _dated_occurrences(rec, range_start, range_end):
+        if (rec.id, occ_date) in materialized_occurrences:
+            continue
+        for account_id, tx_type in legs:
+            rows.append({
+                "account_id": account_id,
+                "category_id": rec.category_id,
+                "amount": float(rec.amount),
+                "type": tx_type,
+                "currency": rec.currency,
+                "date": occ_date,
+                "transfer": True,
+            })
+    return rows
+
+
 async def _get_recurring_projections(
     session: AsyncSession,
     workspace_id: uuid.UUID,
@@ -168,6 +226,7 @@ async def _get_recurring_projections(
     account_ids: Optional[list[uuid.UUID]] = None,
     *,
     include_transfer_like: bool = False,
+    crossing_transfers: bool = False,
     accounting_mode: str = "cash",
 ) -> list[dict]:
     """Compute virtual recurring transaction projections for a month.
@@ -184,7 +243,18 @@ async def _get_recurring_projections(
     ``accounting_mode`` is for the P&L callers: in ``"accrual"`` a rule on a
     credit card is reported on its bill's due date, like the real rows those
     callers sum (#1379). Balance callers keep the default, the day the card's
-    balance moves."""
+    balance moves.
+
+    A rule with a ``transfer_account_id`` (ADR 0079) moves money between two
+    accounts and projects one row on each: a debit on the source and a credit
+    on the destination, both on the occurrence date. Balance callers
+    (``include_transfer_like``) get every leg on an account in view. P&L
+    callers get none, since moving money is neither income nor expense,
+    unless they ask for ``crossing_transfers``: then a leg whose account is
+    in ``account_ids`` and whose other account is not is kept, because for
+    that selection the money really comes or goes (a card payment seen from
+    the checking account alone). With no ``account_ids`` both legs are in
+    view and cancel, so none is kept."""
     if account_ids is not None and len(account_ids) == 0:
         return []
     filters = [
@@ -197,19 +267,28 @@ async def _get_recurring_projections(
         ),
     ]
     if not include_transfer_like:
+        # A recurring transfer is read below whatever its category: its legs
+        # follow the accounts in view, not the category's flag.
         filters.append(or_(
+            RecurringTransaction.transfer_account_id.is_not(None),
             RecurringTransaction.category_id.is_(None),
             Category.treat_as_transfer.is_not(True),
         ))
+        if not (crossing_transfers and account_ids):
+            filters.append(RecurringTransaction.transfer_account_id.is_(None))
     stmt = (
         select(RecurringTransaction)
         .outerjoin(Category, RecurringTransaction.category_id == Category.id)
         .where(*filters)
     )
     if account_ids:
-        stmt = stmt.where(RecurringTransaction.account_id.in_(account_ids))
+        stmt = stmt.where(or_(
+            RecurringTransaction.account_id.in_(account_ids),
+            RecurringTransaction.transfer_account_id.in_(account_ids),
+        ))
     result = await session.execute(stmt)
     recurring_list = list(result.scalars().all())
+    in_view = set(account_ids) if account_ids else None
     card_cycles = (
         await _card_cycles(
             session, workspace_id, {rec.account_id for rec in recurring_list if rec.account_id}
@@ -232,6 +311,12 @@ async def _get_recurring_projections(
 
     projections = []
     for rec in recurring_list:
+        if rec.transfer_account_id is not None:
+            projections.extend(_transfer_projection_legs(
+                rec, month_start, month_end, materialized_occurrences, in_view,
+                both_legs=include_transfer_like,
+            ))
+            continue
         # Compute occurrences from the nominal pointer; linked rows are
         # filtered explicitly below because the pointer can lag materialization.
         occurrences = _dated_occurrences(
@@ -1367,7 +1452,10 @@ async def get_projected_transactions(
         )
     )
     if account_id is not None:
-        stmt = stmt.where(RecurringTransaction.account_id == account_id)
+        stmt = stmt.where(or_(
+            RecurringTransaction.account_id == account_id,
+            RecurringTransaction.transfer_account_id == account_id,
+        ))
     result = await session.execute(stmt)
     recurring_list = list(result.scalars().all())
     card_cycles = (
@@ -1427,6 +1515,35 @@ async def get_projected_transactions(
                     as_stored_amount(Decimal(str(rec.amount)) * rate)
                 )
 
+        if rec.transfer_account_id is not None:
+            # Both legs of a recurring transfer (ADR 0079), or the one on the
+            # account being viewed, flagged as a transfer like a posted pair.
+            legs = _transfer_legs_in_view(
+                rec, {account_id} if account_id is not None else None, both_legs=True,
+            )
+            for occ_date, _ in _dated_occurrences(rec, range_start, range_end):
+                if (rec.id, occ_date) in materialized_occurrences:
+                    continue
+                for leg_account_id, leg_type in legs:
+                    projections.append(ProjectedTransaction(
+                        recurring_id=str(rec.id),
+                        account_id=str(leg_account_id),
+                        description=rec.description,
+                        amount=float(rec.amount),
+                        amount_primary=amt_primary,
+                        currency=rec.currency,
+                        type=leg_type,
+                        date=occ_date.isoformat(),
+                        reporting_date=occ_date.isoformat(),
+                        category_id=str(rec.category_id) if rec.category_id else None,
+                        category_name=cat_name,
+                        category_icon=cat_icon,
+                        category_color=cat_color,
+                        category_treat_as_transfer=True,
+                        has_category_lines=False,
+                        category_lines=[],
+                    ))
+            continue
         for occ_date, report_date in occurrences:
             if (rec.id, occ_date) in materialized_occurrences:
                 continue
@@ -3237,6 +3354,7 @@ async def get_balance_history(
 
         projections = await _get_recurring_projections(
             session, workspace_id, proj_start, month_end, account_ids,
+            crossing_transfers=True,
             accounting_mode=accounting_mode,
         )
         for proj in projections:

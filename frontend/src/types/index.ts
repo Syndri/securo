@@ -1549,6 +1549,8 @@ export interface RecurringTransaction {
   id: string
   user_id: string
   account_id: string | null
+  /** Each occurrence is paid into this account, a transfer (ADR 0079). */
+  transfer_account_id?: string | null
   category_id: string | null
   description: string
   amount: number

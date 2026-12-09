@@ -331,7 +331,15 @@ async def generate_cashflow_forecast(
     # patterns that are the same bill under another payee name.
     manual_rules: list[dict] = []
     monthly_income_days: dict[tuple[uuid.UUID, str], list[tuple[int, Decimal]]] = {}
+    liquid_account_ids = {
+        str(acc["id"]) for acc in accounts if acc["type"] in _LIQUID_ACCOUNT_TYPES
+    }
     for r in manual_recurrings:
+        # A recurring transfer into another liquid account keeps the money in
+        # the funds the runway reads, so it moves nothing here (ADR 0079). A
+        # card payment leaves them and stays an outflow.
+        if r.transfer_account_id is not None and str(r.transfer_account_id) in liquid_account_ids:
+            continue
         direction = FlowDirectionEnum.INFLOW if r.type == "credit" else FlowDirectionEnum.OUTFLOW
         amount, _ = await convert_or_none(
             session, Decimal(str(r.amount)), r.currency, base_currency, today
