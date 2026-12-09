@@ -251,3 +251,19 @@ async def test_api_creates_and_validates_a_transfer(
     )
     assert cleared.status_code == 200
     assert cleared.json()["transfer_account_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_deleting_the_card_keeps_the_rule_as_a_plain_debit(
+    session, test_user, test_workspace
+):
+    from app.services import account_service
+
+    checking, card = await _accounts(session, test_user, test_workspace)
+    rule = await _payment_rule(session, test_user, test_workspace, checking, card)
+
+    await account_service.delete_account(session, card.id, test_workspace.id)
+
+    await session.refresh(rule)
+    assert rule.transfer_account_id is None
+    assert rule.account_id == checking.id

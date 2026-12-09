@@ -1190,6 +1190,12 @@ async def delete_account(session: AsyncSession, account_id: uuid.UUID, workspace
             RecurringTransaction.account_id == account_id
         )
     )
+    # A recurring payment into this account becomes a plain debit (ADR 0079).
+    await session.execute(
+        update(RecurringTransaction)
+        .where(RecurringTransaction.transfer_account_id == account_id)
+        .values(transfer_account_id=None)
+    )
     await session.execute(
         update(Goal)
         .where(Goal.account_id == account_id)
