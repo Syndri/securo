@@ -12747,3 +12747,86 @@ async def test_sync_keeps_a_checking_reversal_apart_from_the_credit_it_reverses(
         feed=[("Pix", "credit", 10)],
     )
     assert ids == ["feed-0", "fit-0"]
+
+
+def _simplefin_hold(user_id, workspace_id, account, external_id: str, days_ago: int, amount: str):
+    """A pending card hold as the SimpleFIN sync stores it."""
+    return Transaction(
+        id=uuid.uuid4(), user_id=user_id, workspace_id=workspace_id,
+        account_id=account.id, external_id=external_id,
+        description=f"Walmart2000157{external_id}", original_description=f"Walmart2000157{external_id}",
+        amount=Decimal(amount),
+        date=_HOLD_TODAY - timedelta(days=days_ago), type="debit", currency="EUR",
+        source="sync", status="pending", created_at=datetime.now(timezone.utc),
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_hold_clock")
+async def test_sync_connection_simplefin_expires_holds_gone_from_feed(
+    session: AsyncSession, test_user, test_workspace,
+):
+    """SimpleFIN re-reads its whole routine window on every sync, so a hold it
+    no longer returns booked under another id (a masked order number, a final
+    amount) or was dropped. Past the settle window it goes, also when it is
+    older than the sync's own cursor; a hold still listed, or one that left
+    the feed only days ago, stays (ADR 0081)."""
+    conn, account = await _hold_account(session, test_user.id, test_workspace.id)
+    conn.provider = "simplefin"
+    account_id = account.id
+    rows = [
+        _simplefin_hold(test_user.id, test_workspace.id, account, "gone-10", 10, "41.06"),
+        _simplefin_hold(test_user.id, test_workspace.id, account, "gone-30", 30, "48.80"),
+        _simplefin_hold(test_user.id, test_workspace.id, account, "live-10", 10, "39.28"),
+        _simplefin_hold(test_user.id, test_workspace.id, account, "recent-3", 3, "63.39"),
+        _simplefin_hold(test_user.id, test_workspace.id, account, "old-60", 60, "66.52"),
+    ]
+    session.add_all(rows)
+    await session.commit()
+    kept_ids = {rows[2].id, rows[3].id, rows[4].id}
+    still_listed = TransactionData(
+        external_id="live-10", description="Walmart2000157live-10", amount=Decimal("39.28"),
+        date=rows[2].date, type="debit", status="pending",
+    )
+
+    await _sync_eb(session, conn, test_workspace.id, test_user.id, [still_listed])
+
+    # The 60-day-old hold is before the window the feed surely covered.
+    assert {row.id for row in await _account_rows(session, account_id)} == kept_ids
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("_hold_clock")
+@pytest.mark.parametrize("case", ["incomplete", "truncated", "ignored", "paired", "edited"])
+async def test_sync_connection_simplefin_keeps_hold_without_evidence(
+    session: AsyncSession, test_user, test_workspace, case,
+):
+    """A fetch cut short says nothing about a missing hold, and a hold the
+    user hid or paired is theirs to keep."""
+    conn, account = await _hold_account(session, test_user.id, test_workspace.id)
+    conn.provider = "simplefin"
+    account_id = account.id
+    row = _simplefin_hold(test_user.id, test_workspace.id, account, "gone-10", 10, "41.06")
+    if case == "ignored":
+        row.is_ignored = True
+    if case == "paired":
+        row.transfer_pair_id = uuid.uuid4()
+    if case == "edited":
+        row.description = "Groceries for the party"
+    session.add(row)
+    await session.commit()
+
+    await _sync_eb(
+        session, conn, test_workspace.id, test_user.id, [],
+        incomplete=case == "incomplete", truncated=case == "truncated",
+    )
+
+    assert [r.id for r in await _account_rows(session, account_id)] == [row.id]
+
+
+def test_simplefin_sure_feed_days_follows_the_provider_window():
+    """The expiry window must stay inside what every SimpleFIN sync re-reads."""
+    from app.providers.simplefin import SIMPLEFIN_DEFAULT_HISTORY_DAYS
+    from app.services.connection_service import _SIMPLEFIN_SURE_FEED_DAYS
+
+    assert _SIMPLEFIN_SURE_FEED_DAYS == SIMPLEFIN_DEFAULT_HISTORY_DAYS - 2

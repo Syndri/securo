@@ -4494,6 +4494,12 @@ async def _promote_settled_pending(
 #: booked entry can claim it any more.
 _EB_CANCELLED_HOLD_DAYS = _EB_HOLD_SETTLE_DAYS + 2
 
+#: Days back a SimpleFIN feed always covers: every sync re-reads the
+#: provider's routine overlap (``SIMPLEFIN_DEFAULT_HISTORY_DAYS``, 45), less
+#: two days for its UTC boundaries. Not imported from the provider, which
+#: loads only when SimpleFIN is on (ADR 0004).
+_SIMPLEFIN_SURE_FEED_DAYS = 43
+
 #: Days back an Enable Banking feed always covers. A bank that refuses an
 #: older `since` is asked for the last 90 days instead; two days less leaves
 #: room for the provider counting in UTC.
@@ -4663,6 +4669,7 @@ async def _expire_cancelled_holds(
     *,
     uid_keyed: bool = True,
     claimable: bool = True,
+    settle: Optional[bool] = None,
 ) -> None:
     """Delete the pending rows a complete feed dropped without booking.
 
@@ -4681,10 +4688,17 @@ async def _expire_cancelled_holds(
     booked entry of its claim a hold (Path 6 is Enable Banking's), so
     ``claimable`` is off too: there is no settle window to wait out, and a
     row that left its complete feed goes at once.
+
+    ``settle`` (default: ``claimable``) keeps a hold that left the feed for the
+    settle window all the same. SimpleFIN needs it: its booked entry is a new
+    row the sync can't tie to the hold (a different amount, an order number
+    masked), so the hold leaves the feed as the booking arrives and both show
+    until the window passes, as they do on Enable Banking (ADR 0081).
     """
     today = app_today()
     window_start = max(since, today - timedelta(days=_EB_SURE_FEED_DAYS))
-    cutoff = today - timedelta(days=_EB_CANCELLED_HOLD_DAYS if claimable else 0)
+    wait = claimable if settle is None else settle
+    cutoff = today - timedelta(days=_EB_CANCELLED_HOLD_DAYS if wait else 0)
     # Lock the candidates before reading their attachments, so a file
     # uploaded while the sync runs either lands first and keeps the row, or
     # waits for the delete.
@@ -6408,7 +6422,13 @@ async def _sync_connection(
             # `complete_feed` in its manifest. Claiming holds (above) stays
             # Enable Banking's: it compares that provider's merchant fields.
             vouches_feed = getattr(provider, "complete_feed", False) is True
-            expires_holds = (connection.provider == "enable_banking" or vouches_feed) and not partial_feed
+            # SimpleFIN re-reads its whole routine window, pending entries
+            # included, on every sync, so a hold missing from a whole feed has
+            # booked under another id or been dropped (ADR 0081).
+            simplefin_feed = connection.provider == "simplefin"
+            expires_holds = (
+                connection.provider == "enable_banking" or vouches_feed or simplefin_feed
+            ) and not partial_feed
             hold_live_ids = live_txn_external_ids[account.id] if claims_holds else None
             for txn_data in transactions_data:
                 await _remember_linked_card(
@@ -6863,9 +6883,11 @@ async def _sync_connection(
                     account.id,
                     acc_data.external_id,
                     live_txn_external_ids[account.id],
-                    since,
+                    min(since, app_today() - timedelta(days=_SIMPLEFIN_SURE_FEED_DAYS))
+                    if simplefin_feed else since,
                     uid_keyed=connection.provider == "enable_banking",
                     claimable=connection.provider == "enable_banking",
+                    settle=connection.provider == "enable_banking" or simplefin_feed,
                 )
 
             # A row an earlier version stored as posted from a cancelled entry

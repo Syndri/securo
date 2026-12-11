@@ -94,3 +94,4 @@ Each file here records one decision about how Securo is built: what we chose, wh
 | [0078](0078-the-assistants-first-look-at-the-first-data.md) | The assistant comes back with a first look when the first data lands |
 | [0079](0079-recurring-transfers-between-accounts.md) | Recurring transfers between accounts |
 | [0080](0080-money-map-category-drill-down.md) | Money Map category drill-down |
+| [0081](0081-simplefin-drops-holds-it-no-longer-reports.md) | SimpleFIN drops the holds it no longer reports |
