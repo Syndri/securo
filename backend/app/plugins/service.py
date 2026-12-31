@@ -11,10 +11,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from collections.abc import Sequence
 from typing import Any, Literal
 
+import httpx
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -25,7 +26,7 @@ from app.models.workspace import Workspace
 from app.models.plugin_connection import PluginConnection
 from app.models.workspace_plugin import WorkspacePlugin
 from app.plugins import connections, index, logos, runner, sync
-from app.plugins.manifest import Manifest, parse_manifest
+from app.plugins.manifest import Manifest, parse_manifest, version_tuple
 from app.services.category_defaults import DEFAULT_CATEGORIES, DEFAULT_GROUPS
 from app.services.rule_packs import built_in_packs
 
@@ -71,7 +72,7 @@ class CatalogItem:
 
     @property
     def update_available(self) -> bool:
-        return self.installed is not None and self.installed.commit != self.entry.commit
+        return self.installed is not None and _moves_forward(self.installed, self.entry)
 
 
 @dataclass(frozen=True)
@@ -80,6 +81,10 @@ class PluginDetails:
     readme: str | None
     contents: dict[str, list[dict[str, Any]]] | None
     """What the plugin brings, references resolved; None when it can't be read here."""
+    releases: list[index.ReleaseNotes]
+    """Every release the catalog has notes of, newest first."""
+    whats_new: list[index.ReleaseNotes]
+    """Those an update would bring; empty when there's no update or they say nothing."""
 
 
 @dataclass(frozen=True)
@@ -116,6 +121,10 @@ class PluginPlan:
     code: CodeConsent | None = None
     themes: dict[str, list[dict[str, Any]]] | None = None
     """Themes the action adds to the library (`added`) and takes out of it (`removed`)."""
+    whats_new: list[index.ReleaseNotes] = field(default_factory=list)
+    """The releases the action brings, newest first: on an install, only the one installed."""
+    repository: str | None = None
+    """Where the plugin's code lives, for the links in those releases; set in the preview of an install or update."""
 
 
 async def installed_plugins(session: AsyncSession, workspace_id: uuid.UUID) -> dict[str, WorkspacePlugin]:
@@ -146,9 +155,9 @@ async def icon(name: str) -> index.Icon | None:
 
 
 async def details(session: AsyncSession, workspace_id: uuid.UUID, plugin_id: str) -> PluginDetails:
-    """One plugin, opened from the catalog: its README and everything it contains.
+    """One plugin, opened from the catalog: its README, its releases and everything it contains.
 
-    Both are optional here. A README or manifest that can't be fetched or
+    All are optional here. A README, release notes or manifest that can't be fetched or
     doesn't match its checksum leaves its part out (installing still refuses
     such a manifest) rather than hiding what the catalog does know.
     """
@@ -164,7 +173,31 @@ async def details(session: AsyncSession, workspace_id: uuid.UUID, plugin_id: str
         item = CatalogItem(entry, installed, kind, runner_ready)
         readme = await _optional(index.fetch_readme(client, entry))
         manifest = await _optional(index.fetch_manifest(client, entry)) if item.supported else None
-    return PluginDetails(item, readme, contents(manifest) if manifest else None)
+        releases = await _releases(client, entry)
+    new = _whats_new(releases, installed, entry) if item.update_available else []
+    return PluginDetails(item, readme, contents(manifest) if manifest else None, releases, new)
+
+
+async def _releases(client: httpx.AsyncClient, entry: index.IndexEntry) -> list[index.ReleaseNotes]:
+    """What each release of the plugin changed, newest first; empty when the catalog can't say."""
+    notes = await _optional(index.fetch_release_notes(client, entry)) or []
+    return sorted(notes, key=lambda release: version_tuple(release.version), reverse=True)
+
+
+def _whats_new(
+    releases: list[index.ReleaseNotes], installed: WorkspacePlugin | None, entry: index.IndexEntry
+) -> list[index.ReleaseNotes]:
+    """The releases after the installed one, up to the one offered; that one alone when none is installed.
+
+    Empty when none of them says anything."""
+    if installed is None:
+        new = [release for release in releases if release.version == entry.version]
+    elif installed.version:
+        since, until = version_tuple(installed.version), version_tuple(entry.version)
+        new = [release for release in releases if since < version_tuple(release.version) <= until]
+    else:
+        new = []
+    return new if any(release.notes.strip() for release in new) else []
 
 
 async def _optional(call):
@@ -219,6 +252,7 @@ def contents(manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
             r.model_dump(include={"key", "name", "description", "code", "inputs", "measure", "group_by", "chart", "width", "period"})
             for r in manifest.contributes.widgets
         ],
+        "notifications": [n.model_dump() for n in manifest.contributes.notifications],
         "network": [h.model_dump() for h in manifest.network],
         "api_scopes": [a.model_dump() for a in manifest.api_scopes],
     }
@@ -227,7 +261,12 @@ def contents(manifest: Manifest) -> dict[str, list[dict[str, Any]]]:
 async def plan(
     session: AsyncSession, workspace_id: uuid.UUID, plugin_id: str, action: Action, *, lang: str
 ) -> PluginPlan:
-    commit, manifest, checksum, _ = await _target(session, workspace_id, plugin_id, action)
+    commit, manifest, checksum, entry = await _target(session, workspace_id, plugin_id, action)
+    installed = (await installed_plugins(session, workspace_id)).get(plugin_id)
+    whats_new: list[index.ReleaseNotes] = []
+    if entry is not None:
+        async with index.http_client() as client:
+            whats_new = _whats_new(await _releases(client, entry), installed, entry)
     fingerprint = await _fingerprint(session, workspace_id, plugin_id, checksum)
     plan = await sync.plan_sync(
         session, workspace_id, plugin_id, manifest, lang=lang, create_default_categories=True, fingerprint=fingerprint
@@ -236,6 +275,8 @@ async def plan(
         action, plugin_id, commit, plan,
         await _consent(session, workspace_id, plugin_id, manifest),
         await _themes(session, workspace_id, plugin_id, manifest),
+        whats_new=whats_new,
+        repository=entry.repository if entry else None,
     )
 
 
@@ -588,9 +629,20 @@ async def _target(
         raise PluginUnavailable(f"needs Securo {manifest.min_securo_version} or newer")
     if kind not in manifest.workspaces:
         raise PluginUnavailable(_not_for(manifest.workspaces))
-    if action == "update" and installed is not None and installed.commit == entry.commit:
+    if action == "update" and installed is not None and not _moves_forward(installed, entry):
         raise PluginUnavailable("already up to date")
     return entry.commit, manifest, entry.manifest_sha256, entry
+
+
+def _moves_forward(installed: WorkspacePlugin, entry: index.IndexEntry) -> bool:
+    """The catalog's release is another commit, and not an older version than the one installed.
+
+    The catalog offers the newest release this Securo runs: after a downgrade
+    that can be older than what a workspace has, which is no update.
+    """
+    if installed.commit == entry.commit:
+        return False
+    return not installed.version or version_tuple(entry.version) >= version_tuple(installed.version)
 
 
 async def _workspace_kind(session: AsyncSession, workspace_id: uuid.UUID) -> str:

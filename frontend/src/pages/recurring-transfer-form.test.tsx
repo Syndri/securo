@@ -1,5 +1,5 @@
 /**
- * A recurring payment into another account (ADR 0079): a fixed card payment
+ * A recurring payment into another account (ADR 0901): a fixed card payment
  * from checking is saved as one rule with a `transfer_account_id`.
  */
 import { screen } from '@testing-library/react'
@@ -32,7 +32,7 @@ const card = { id: 'acct-card', name: 'Visa' }
 function payment(overrides: Partial<RecurringTransaction> = {}): RecurringTransaction {
   return {
     id: 'rec-1', user_id: 'user-1', account_id: checking.id, transfer_account_id: card.id,
-    category_id: null, description: 'Pay Visa', amount: 500, currency: 'USD', type: 'debit',
+    category_id: null, payee_id: null, follow_last_amount: false, description: 'Pay Visa', amount: 500, currency: 'USD', type: 'debit',
     frequency: 'monthly', weekend_adjustment: 'none', day_of_month: 15,
     start_date: '2026-01-15', end_date: null, is_active: true, auto_generate: true,
     next_occurrence: '2026-12-15', amount_primary: null, fx_rate_used: null,

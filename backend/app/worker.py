@@ -49,8 +49,8 @@ celery_app.conf.beat_schedule = {
         "task": "app.tasks.asset_tasks.refresh_market_prices",
         # Once a day is enough for personal portfolio tracking — keeps us
         # well under Yahoo's unofficial per-IP caps and avoids the bot
-        # heuristics that trip on a chatty schedule. Task upserts today's
-        # AssetValue so history stays at one row per day per asset.
+        # heuristics that trip on a chatty schedule. Task upserts the
+        # AssetValue of the price's trading day, so history stays at one row per day per asset.
         "schedule": 60 * 60 * 24,
     },
     "sync-fx-rates-daily": {
@@ -74,6 +74,12 @@ celery_app.conf.beat_schedule = {
     "evaluate-notifications-hourly": {
         "task": "app.tasks.notification_tasks.evaluate_notifications",
         "schedule": 60 * 60,  # idempotent: rows follow what is stored
+    },
+    # Also sent at startup; hourly covers a start whose message reached a
+    # worker still on the previous version. Once applied, one Redis read.
+    "refresh-installed-rule-packs-hourly": {
+        "task": "app.tasks.rule_pack_tasks.refresh_installed_rule_packs",
+        "schedule": 60 * 60,
     },
 }
 
@@ -108,6 +114,14 @@ if feature_flag("AGENTS_ENABLED"):
         "schedule": 60,
     }
 
+if settings.fiscal_documents_enabled:
+    # Fiscal documents (ADR 0109): only what is processing, or whose answer was
+    # lost, is asked about. With none waiting, one read of an empty index.
+    celery_app.conf.beat_schedule["resolve-fiscal-documents"] = {
+        "task": "app.tasks.fiscal_document_tasks.resolve_fiscal_documents",
+        "schedule": 60,
+    }
+
 celery_app.conf.include = [
     "app.tasks.sync_tasks",
     "app.tasks.recurring_tasks",
@@ -117,6 +131,8 @@ celery_app.conf.include = [
     "app.tasks.backup_tasks",
     "app.tasks.notification_tasks",
     "app.tasks.plugin_tasks",
+    # Dispatched once at startup (ADR 0079).
+    "app.tasks.rule_pack_tasks",
     # Dispatched only by the document routes (DOCUMENT_AI_ENABLED).
     "app.tasks.document_tasks",
     # Scheduled and dispatched only with AGENTS_ENABLED (ADR 0076).
@@ -128,3 +144,7 @@ celery_app.conf.include = [
     # Queued after a first sync or an import, only with AGENTS_ENABLED (ADR 0078).
     "app.agents.tasks.first_look",
 ]
+
+if settings.fiscal_documents_enabled:
+    # Not imported when off, unlike the ones above: it brings the issuers.
+    celery_app.conf.include.append("app.tasks.fiscal_document_tasks")

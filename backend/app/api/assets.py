@@ -1,6 +1,7 @@
 import json
 import logging
 import uuid
+from datetime import date
 from typing import Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
@@ -45,6 +46,7 @@ from app.schemas.asset import (
     AssetPurchaseBackfillResponse,
     AssetRead,
     AssetReorder,
+    AssetTickerLink,
     AssetTransactionCreate,
     AssetTransactionRead,
     AssetTransactionUpdate,
@@ -295,14 +297,36 @@ async def enable_holding_trade_import(
 async def portfolio_performance(
     provider: list[str] | None = Query(None),
     benchmark: list[str] | None = Query(None),
-    period: str = Query("1y", pattern="^(3m|6m|ytd|1y|3y|5y)$"),
+    period: str = Query("1y", pattern="^(3m|6m|ytd|1y|3y|5y|max)$"),
     method: PerformanceMethod = Query("twr"),
+    include_holdings: bool = Query(False),
     asset_group_ids: list[uuid.UUID] | None = Query(None),
     selected_asset_group_ids: list[uuid.UUID] | None = Query(None),
     asset_ids: list[uuid.UUID] | None = Query(None),
+    start_date: date | None = Query(None),
+    end_date: date | None = Query(None),
     ctx: WorkspaceContext = Depends(current_workspace),
     session: AsyncSession = Depends(get_async_session),
 ) -> PortfolioPerformanceRead:
+    # An omitted end date resolves to the workspace's today, so the start
+    # is checked against the end that will actually be used.
+    effective_end = end_date or app_today()
+    if start_date is not None and start_date > effective_end:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="start_date must not be after end_date",
+        )
+    # A fixed-length period's start is computed by subtracting months from
+    # the end date; below the first representable date that subtraction
+    # has no answer, so reject the combination instead of letting it raise.
+    if period != "max" and start_date is None:
+        try:
+            portfolio_performance_service.period_start(period, effective_end)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail="end_date is before the earliest supported start date",
+            ) from None
     providers = [item.strip().casefold() for item in (provider or [])]
     symbols = [item.strip() for item in (benchmark or [])]
     if len(providers) != len(symbols):
@@ -356,7 +380,10 @@ async def portfolio_performance(
         asset_group_ids,
         selected_asset_group_ids=selected_asset_group_ids,
         asset_ids=asset_ids,
+        start_date=start_date,
+        end_date=end_date,
         method=method,
+        include_holdings=include_holdings,
     )
 
 
@@ -370,7 +397,7 @@ async def refresh_asset_price(
 
     Mirrors what the scheduled daily task does for one asset — re-quotes
     the ticker, updates ``last_price`` + ``last_price_at``, and upserts
-    today's ``AssetValue``. Returns the refreshed asset with the same
+    the ``AssetValue`` of the quote's trading day. Returns the refreshed asset with the same
     shape as the list endpoint (including ``current_value_primary``).
     """
     from app.models.asset import Asset as AssetModel
@@ -388,6 +415,11 @@ async def refresh_asset_price(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Only externally priced assets can be refreshed via this endpoint",
+        )
+    if asset_service.withdrawal_unconfirmed(asset):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="This holding keeps its last known value until its withdrawal is confirmed",
         )
 
     try:
@@ -651,6 +683,101 @@ async def buy_into_holding(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Market data provider is currently rate-limiting. Try again in a minute.",
         )
+
+
+@router.post("/{asset_id}/link-ticker", response_model=AssetRead)
+async def link_asset_ticker(
+    asset_id: uuid.UUID,
+    data: AssetTickerLink,
+    ctx: WorkspaceContext = Depends(current_writable_workspace),
+    session: AsyncSession = Depends(get_async_session),
+) -> AssetRead:
+    """Link a market ticker to a holding synced from a bank connection.
+
+    The fallback for when the sync could not identify the symbol on its own
+    (or picked one the user wants to change): the connection keeps owning
+    the position, the ticker supplies the price, logo and daily refresh.
+    Later syncs keep the linked ticker.
+    """
+    from app.models.asset import Asset as AssetModel
+    from sqlalchemy import select as sa_select
+
+    result = await session.execute(
+        sa_select(AssetModel).where(
+            AssetModel.id == asset_id, AssetModel.workspace_id == ctx.workspace.id
+        )
+    )
+    asset = result.scalar_one_or_none()
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    if asset.connection_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only holdings synced from a bank connection can be linked to a ticker",
+        )
+
+    try:
+        await asset_service.link_market_ticker(session, asset, data.ticker)
+    except asset_service.TickerLinkError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        )
+    except MarketPriceRateLimitedError:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Market data provider is currently rate-limiting. Try again in a minute.",
+        )
+    await session.commit()
+
+    linked = await asset_service.get_asset(session, asset_id, ctx.workspace.id)
+    if linked is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    primary_currency = ctx.user.primary_currency
+    if linked.currency != primary_currency:
+        await asset_service.stamp_primary_values(session, linked, primary_currency)
+    return linked
+
+
+@router.delete("/{asset_id}/link-ticker", response_model=AssetRead)
+async def unlink_asset_ticker(
+    asset_id: uuid.UUID,
+    ctx: WorkspaceContext = Depends(current_writable_workspace),
+    session: AsyncSession = Depends(get_async_session),
+) -> AssetRead:
+    """Return a synced holding priced by a linked ticker to its provider's value.
+
+    The way back from a link, made by hand or by the sync: the holding is
+    valued by what the bank reports again, out of the daily price refresh,
+    and later syncs do not link it again. Idempotent.
+    """
+    from app.models.asset import Asset as AssetModel
+    from sqlalchemy import select as sa_select
+
+    result = await session.execute(
+        sa_select(AssetModel).where(
+            AssetModel.id == asset_id, AssetModel.workspace_id == ctx.workspace.id
+        )
+    )
+    asset = result.scalar_one_or_none()
+    if asset is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    if asset.connection_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only holdings synced from a bank connection can be unlinked from a ticker",
+        )
+
+    await asset_service.unlink_market_ticker(session, asset)
+    await session.commit()
+
+    unlinked = await asset_service.get_asset(session, asset_id, ctx.workspace.id)
+    if unlinked is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
+    primary_currency = ctx.user.primary_currency
+    if unlinked.currency != primary_currency:
+        await asset_service.stamp_primary_values(session, unlinked, primary_currency)
+    return unlinked
 
 
 @router.get("/{asset_id}/transactions", response_model=list[AssetTransactionRead])

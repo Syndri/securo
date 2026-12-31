@@ -1,4 +1,4 @@
-"""Recurring transfers between accounts (ADR 0079).
+"""Recurring transfers between accounts (ADR 0901).
 
 A fixed monthly credit card payment from checking is one rule with a
 ``transfer_account_id``. It lowers checking and the card's balance owed on
@@ -191,6 +191,28 @@ async def test_generation_writes_a_linked_transfer_pair(session, test_user, test
     assert source.recurring_transaction_id == rule.id
     assert receiving.recurring_transaction_id is None
     assert receiving.amount == Decimal("500.00")
+
+
+@pytest.mark.asyncio
+async def test_generating_the_next_occurrence_by_hand_writes_both_legs(
+    session, test_user, test_workspace
+):
+    checking, card = await _accounts(session, test_user, test_workspace)
+    rule = await _payment_rule(session, test_user, test_workspace, checking, card)
+
+    result = await recurring_transaction_service.generate_next(
+        session, rule.id, test_workspace.id, rule.next_occurrence,
+    )
+
+    rows = (await session.execute(
+        select(Transaction).where(Transaction.workspace_id == test_workspace.id)
+    )).scalars().all()
+    assert result is not None and result.generated == 1
+    assert {(row.account_id, row.type) for row in rows} == {
+        (checking.id, "debit"), (card.id, "credit"),
+    }
+    assert len({row.transfer_pair_id for row in rows}) == 1
+    assert rows[0].transfer_pair_id is not None
 
 
 @pytest.mark.asyncio

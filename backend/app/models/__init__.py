@@ -10,6 +10,7 @@ from app.models.bank_connection import BankConnection
 from app.models.institution import Institution
 from app.models.account import Account
 from app.models.account_card import AccountCard
+from app.models.account_connection_link import AccountConnectionLink
 from app.models.account_reserved_balance import AccountReservedBalance
 from app.models.transaction import Transaction
 from app.models.rule import Rule
@@ -20,10 +21,14 @@ from app.models.plugin_logo import PluginLogo
 from app.models.ui_layout import UiLayout
 from app.models.recurring_transaction import RecurringTransaction
 from app.models.recurring_detection import RecurringDetectionState, RecurringDismissal
+from app.models.deleted_synced_transaction import DeletedSyncedTransaction
 from app.models.budget import Budget
 from app.models.import_log import ImportLog
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
+from app.models.asset_class import AssetClass
+from app.models.asset_income import AssetIncome
+from app.models.asset_split_suggestion import AssetSplitSuggestion
 from app.models.asset_transaction import AssetTransaction
 from app.models.asset_value import AssetValue
 from app.models.custom_benchmark import CustomBenchmark, CustomBenchmarkComponent
@@ -36,6 +41,7 @@ from app.models.notification import Notification, NotificationDelivery, Notifica
 from app.models.payee import Payee, PayeeMapping, PayeeTaxId
 from app.models.app_settings import AppSetting
 from app.models.admin_access_log import AdminAccessLog, AdminAccessLogViewer
+from app.models.workspace_provider_credential import WorkspaceProviderCredential
 from app.models.goal import Goal
 from app.models.credit_card_bill import CreditCardBill
 from app.models.group import Group, GroupMember
@@ -45,6 +51,13 @@ from app.models.recurring_transaction_category_line import RecurringTransactionC
 from app.models.reimbursement_allocation import ReimbursementAllocation
 from app.models.group_settlement import GroupSettlement
 from app.models.collection import Collection, collection_accounts, collection_asset_groups
+from app.models.fiscal_document import (
+    FiscalAutomaticRequest,
+    FiscalCredential,
+    FiscalDocument,
+    FiscalIssuerSettings,
+    FiscalNumberSeries,
+)
 from app.models.invoice import (
     Invoice,
     InvoiceAllocation,
@@ -91,6 +104,7 @@ __all__ = [
     "Institution",
     "Account",
     "AccountCard",
+    "AccountConnectionLink",
     "AccountReservedBalance",
     "Transaction",
     "Rule",
@@ -103,10 +117,14 @@ __all__ = [
     "RecurringTransaction",
     "RecurringDetectionState",
     "RecurringDismissal",
+    "DeletedSyncedTransaction",
     "Budget",
     "ImportLog",
     "Asset",
     "AssetGroup",
+    "AssetClass",
+    "AssetIncome",
+    "AssetSplitSuggestion",
     "AssetTransaction",
     "AssetValue",
     "CustomBenchmark",
@@ -119,6 +137,7 @@ __all__ = [
     "AppSetting",
     "AdminAccessLog",
     "AdminAccessLogViewer",
+    "WorkspaceProviderCredential",
     "Goal",
     "CreditCardBill",
     "Group",
@@ -129,6 +148,11 @@ __all__ = [
     "ReimbursementAllocation",
     "GroupSettlement",
     "Collection",
+    "FiscalAutomaticRequest",
+    "FiscalCredential",
+    "FiscalDocument",
+    "FiscalIssuerSettings",
+    "FiscalNumberSeries",
     "Invoice",
     "InvoiceAllocation",
     "InvoiceLine",

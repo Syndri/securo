@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.app_clock import app_today
 from app.models.asset import Asset
 from app.models.asset_group import AssetGroup
+from app.models.asset_income import AssetIncome
 from app.models.asset_transaction import AssetTransaction
 from app.models.fx_rate import FxRate
 from app.models.import_log import ImportLog
@@ -775,18 +776,20 @@ def _stored_order(order: AssetOrderImport) -> AssetOrderImport:
 # feed's quotes are normalised to. Case matters only here: GBp is pence.
 _PENCE = ('GBp', 'GBP', Decimal('0.01'))
 _SA_CENTS = ('ZAc', 'ZAR', Decimal('0.01'))
+_AGOROT = ('ILA', 'ILS', Decimal('0.01'))
 _MINOR_UNITS: dict[str, tuple[str, str, Decimal]] = {
     'GBp': _PENCE, 'GBX': _PENCE, 'gbx': _PENCE,
     'ZAc': _SA_CENTS, 'ZAC': _SA_CENTS,
+    'ILA': _AGOROT, 'ila': _AGOROT,
 }
 
 
-def _order_currency(raw: Optional[str]) -> Optional[tuple[str, str, Decimal]]:
-    """The currency a file row states, as (code as kept on the ledger row, ISO
-    code, units of the ISO currency per unit of the stated one), or None when
-    the row states none."""
+def _order_currency(raw: Optional[str], asset: Optional[Asset] = None) -> Optional[tuple[str, str, Decimal]]:
+    """Return the ledger source code, ISO currency and scale for a file price."""
     text = (raw or '').strip()
     if not text:
+        if asset is not None and asset.legacy_agorot_imports and asset.currency.upper() == 'ILS':
+            return _AGOROT
         return None
     if text in _MINOR_UNITS:
         return _MINOR_UNITS[text]
@@ -911,6 +914,7 @@ def _created_holding(quote: Optional[MarketSymbolQuote]) -> Asset:
         valuation_method='market_price',
         last_price=Decimal(str(quote.price)) if quote is not None else None,
         last_price_at=datetime.now(timezone.utc) if quote is not None else None,
+        last_price_on=quote.units_on if quote is not None else None,
         # Only so a message naming the converted price names its currency.
         currency=quote.currency if quote is not None else None,
     )
@@ -1053,7 +1057,7 @@ async def _recheck_before_write(
                 settled_rows.append(order.row)
                 continue
             raw = raw_orders[order.row]
-            stated = _order_currency(raw.currency)
+            stated = _order_currency(raw.currency, asset)
             if _matches_legacy_quantity(
                 appeared, asset.id, _stored_order(raw), stated[0] if stated else None, raw.quantity,
             ) or (order.row in origin and _matches_legacy_quantity(
@@ -1211,8 +1215,8 @@ async def import_orders(
             errors.append(AssetImportRowError(row=order.row, reason='invalid_quantity', ticker=order.ticker))
             continue
 
-        stated = _order_currency(order.currency)
         asset = holdings.get(order.ticker)
+        stated = _order_currency(order.currency, asset)
         # A ledger row is in the holding's currency. An order paid in another
         # one is converted at its own date's rate, and refused when there is
         # no rate rather than read 1:1 (#1358).
@@ -1413,6 +1417,7 @@ async def import_orders(
                 ticker_exchange=quote.exchange,
                 last_price=Decimal(str(quote.price)),
                 last_price_at=datetime.now(timezone.utc),
+                last_price_on=quote.units_on,
                 logo_url=quote.logo_url,
                 source='yfinance',
             )
@@ -1485,6 +1490,7 @@ def _preview_rows(
         shown = converted.get(order.row)
         if shown is not None:
             rows.append(order.model_copy(update={
+                'currency': order.currency or origin[order.row][0],
                 'converted_price': shown.price,
                 'converted_fee': shown.fee,
                 'converted_currency': shown.currency,
@@ -1518,7 +1524,8 @@ async def undo_import(
     import created from nothing has to go with it — otherwise undoing leaves
     an empty ticker sitting in the wallet. A holding that still has orders
     after the delete is one the user also fed by hand or by an earlier import,
-    so it stays.
+    so it stays; so does one with payouts, which deleting it would take along
+    (the holding lock above keeps a new one from landing in between).
     """
     result = await session.execute(
         select(AssetTransaction).where(AssetTransaction.import_id == log.id)
@@ -1601,8 +1608,15 @@ async def undo_import(
         left = await session.execute(
             select(AssetTransaction.id).where(AssetTransaction.asset_id == asset_id).limit(1)
         )
+        paid = await session.execute(
+            select(AssetIncome.id).where(AssetIncome.asset_id == asset_id).limit(1)
+        )
         # A synced holding is its provider's, whatever this import added to it.
-        if left.scalar_one_or_none() is None and asset.connection_id is None:
+        if (
+            left.scalar_one_or_none() is None
+            and paid.scalar_one_or_none() is None
+            and asset.connection_id is None
+        ):
             await session.delete(asset)
         else:
             await asset_transaction_service.recompute_and_cache(session, asset)

@@ -78,20 +78,29 @@ class RecurringTransaction(Base):
         UUID(as_uuid=True), ForeignKey("categories.id"), nullable=True
     )
     # When set, each occurrence is a transfer from ``account_id`` into this
-    # account (a fixed monthly payment to a credit card, ADR 0079): the
+    # account (a fixed monthly payment to a credit card, ADR 0901): the
     # source loses the amount and this account gains it. Such a rule is a
     # debit, never counts as income or expense, and is projected on both
     # accounts. Deleting the account turns the rule back into a plain debit.
     transfer_account_id: Mapped[Optional[uuid.UUID]] = mapped_column(
         UUID(as_uuid=True), ForeignKey("accounts.id", ondelete="SET NULL"), nullable=True
     )
+    payee_id: Mapped[Optional[uuid.UUID]] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("payees.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    follow_last_amount: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=false()
+    )
+    # The day the followed amount was paid: filled placeholders keep their
+    # occurrence date, so the latest payment cannot be read from them.
+    last_followed_on: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     description: Mapped[str] = mapped_column(String(500))
     amount: Mapped[Decimal] = mapped_column(Numeric(precision=15, scale=2))
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     type: Mapped[str] = mapped_column(String(10))  # debit, credit
     frequency: Mapped[str] = mapped_column(
         String(20)
-    )  # weekly, biweekly, monthly, quarterly, semiannual, yearly
+    )  # weekly, biweekly, fourweekly, monthly, quarterly, semiannual, yearly, biennial, triennial
     weekend_adjustment: Mapped[str] = mapped_column(
         String(20), default="none", server_default="none"
     )
